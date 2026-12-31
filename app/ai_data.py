@@ -273,7 +273,7 @@ def start_report(db: Session, kind: str) -> AiReport:
     return report
 
 
-STALE = timedelta(minutes=20)
+STALE = timedelta(seconds=ai.REPORT_TIMEOUT + 2 * ai.CHAT_TIMEOUT)  # longer than any live run can take
 INTERRUPTED = "Interrupted (the app restarted while the report was running)."
 
 

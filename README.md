@@ -120,7 +120,7 @@ The **AI** tab connects to the Ollama server running natively on the box. One-ti
 
 How it works:
 
-- **Expense forecast** and **Income & assets** cover the next 6 months. Press *Write a new report*; on a CPU-only box this takes one to a few minutes and runs in the background, so you can leave the page. Reports are kept, so you can look at earlier ones.
+- **Expense forecast** and **Income & assets** cover the next 6 months. Press *Write a new report*; on a CPU-only box this takes a few minutes (a large model can need 15 or more; the limit is 30) and runs in the background, so you can leave the page. Reasoning models are told to skip or shorten their thinking for reports, because it can use up all the room for the answer. Reports are kept, so you can look at earlier ones.
 - The AI does the forecasting itself from your history, recurring items, planned purchases, budgets and assets. Small models make arithmetic mistakes, so each report shows the app's own forecast next to the AI's numbers, and flags months where the AI's total doesn't add up.
 - Asset growth uses the *expected change per year* on each asset (Assets › asset › Details). Defaults by type: investments +5%, property +3%, vehicles −15%, everything else 0%.
 - **Chat** answers questions about your data: monthly totals by category for the last 24 months, budgets, recurring and planned items, assets, totals by subcategory and tag for the last year, and the 40 most recent entries. Chats are saved.
