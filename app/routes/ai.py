@@ -29,7 +29,8 @@ def _parse(report: AiReport | None) -> dict | None:
     if not report or report.status != RunStatus.DONE:
         return None
     try:
-        return json.loads(report.result)
+        # gpt-oss writes non-breaking hyphens, also in "2027-01"; months must match the app's own.
+        return json.loads(report.result.replace("\\u2011", "-").replace("\u2011", "-"))
     except ValueError:
         return None
 

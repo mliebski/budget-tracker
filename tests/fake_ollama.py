@@ -22,6 +22,9 @@ class State:
     delay = 0.0          # seconds before answering a report, to show the "working" state
     fail_with = ""       # an error message Ollama should return
     think = False        # stream some "thinking" before the answer
+    capabilities = ["completion"]
+    family = "qwen3"
+    done_reason = "stop"  # "length" cuts a report off halfway
 
 
 def expense_report(months: list[str]) -> dict:
@@ -70,6 +73,17 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _start_stream(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "application/x-ndjson")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+
+    def _send(self, obj: dict) -> None:
+        data = (json.dumps(obj) + "\n").encode()
+        self.wfile.write(f"{len(data):X}\r\n".encode() + data + b"\r\n")
+        self.wfile.flush()
+
     def do_GET(self):
         if self.path == "/api/version":
             return self._json({"version": "0.12.6-fake"})
@@ -80,7 +94,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         req = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         State.requests.append(req)
-        if self.path != "/api/chat":
+        if self.path == "/api/show" and not State.fail_with:
+            return self._json({"capabilities": State.capabilities, "details": {"family": State.family}})
+        if self.path not in ("/api/chat", "/api/show"):
             return self._json({"error": "not found"}, 404)
         if State.fail_with:
             return self._json({"error": State.fail_with}, 500)
@@ -92,23 +108,22 @@ class Handler(BaseHTTPRequestHandler):
             months = re.findall(r"\b(\d{4}-\d{2})\b", prompt.split("## Task", 1)[-1])
             props = req["format"].get("properties", {})
             report = expense_report(months) if "months" in props else income_report(months, prompt)
-            return self._json({"model": req["model"], "message": {"role": "assistant", "content": json.dumps(report)},
-                               "done": True})
+            text = json.dumps(report)
+            half = len(text) // 2
+            self._start_stream()
+            self._send({"message": {"role": "assistant", "content": text[:half]}, "done": False})
+            rest = text[half:] if State.done_reason == "stop" else ""
+            self._send({"message": {"role": "assistant", "content": rest}, "done": True,
+                        "done_reason": State.done_reason})
+            self.wfile.write(b"0\r\n\r\n")
+            return
         answer = ("Over the last 3 months you spent the most on **Housing**, then Food.\n\n"
                   "| Category | Total |\n|---|---|\n| Housing | $6,450 |\n| Food | $1,830 |\n\n"
                   "- Rent is fixed\n- Food went up in September")
         if not req.get("stream", True):
             return self._json({"message": {"role": "assistant", "content": answer}, "done": True})
-        self.send_response(200)
-        self.send_header("Content-Type", "application/x-ndjson")
-        self.send_header("Transfer-Encoding", "chunked")
-        self.end_headers()
-
-        def send(obj):
-            data = (json.dumps(obj) + "\n").encode()
-            self.wfile.write(f"{len(data):X}\r\n".encode() + data + b"\r\n")
-            self.wfile.flush()
-
+        self._start_stream()
+        send = self._send
         if State.think:
             send({"message": {"role": "assistant", "content": "", "thinking": "Adding up the months…"}, "done": False})
         for word in re.findall(r"\S+\s*", answer):

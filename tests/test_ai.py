@@ -13,6 +13,7 @@ from app import ai, ai_data, fiscal
 from app.main import app
 from app.migrate import add_missing_columns
 from app.models import AiChat, AiMessage, AiReport, Asset, Category
+from app.routes.ai import _parse
 
 import fake_ollama  # tests/ is on sys.path under pytest
 
@@ -28,6 +29,8 @@ def ollama():
 def reset_fake():
     fake_ollama.State.requests.clear()
     fake_ollama.State.delay, fake_ollama.State.fail_with, fake_ollama.State.think = 0, "", False
+    fake_ollama.State.capabilities, fake_ollama.State.family = ["completion"], "qwen3"
+    fake_ollama.State.done_reason = "stop"
 
 
 @pytest.fixture()
@@ -143,8 +146,8 @@ def test_expense_report(connected, db):
     assert report.status == "done", report.error
 
     req = fake_ollama.State.requests[-1]
-    assert req["model"] == "qwen3:8b" and req["format"]["required"][1] == "months" and not req["stream"]
-    assert req["options"]["num_ctx"] >= 8192
+    assert req["model"] == "qwen3:8b" and req["format"]["required"][1] == "months" and "think" not in req
+    assert req["options"]["num_ctx"] >= 16384
     assert "## Spending per month" in req["messages"][1]["content"]
 
     page = connected.get("/ai/expenses").text
@@ -174,6 +177,39 @@ def test_report_failure_is_shown(connected, db):
     report = wait_for(db, db.scalar(select(AiReport)).id)
     assert report.status == "failed" and "more system memory" in report.error
     assert "The last run failed" in connected.get("/ai/expenses").text
+
+
+@pytest.mark.parametrize("family, think", [("qwen35", False), ("gptoss", "low")])
+def test_report_limits_thinking(connected, db, family, think):
+    fake_ollama.State.capabilities, fake_ollama.State.family = ["completion", "thinking"], family
+    connected.post("/ai/expenses/run")
+    report = wait_for(db, db.scalar(select(AiReport)).id)
+    assert report.status == "done", report.error
+    assert fake_ollama.State.requests[-1]["think"] == think
+
+
+def test_months_with_non_breaking_hyphens_match_the_app():
+    result = json.dumps({"months": [{"month": "2027\u201101"}]})
+    for stored in (result, result.replace("\\u2011", "\u2011")):
+        assert _parse(AiReport(status="done", result=stored))["months"][0]["month"] == "2027-01"
+
+
+def test_cut_off_report_says_so(connected, db):
+    fake_ollama.State.done_reason = "length"
+    connected.post("/ai/expenses/run")
+    report = wait_for(db, db.scalar(select(AiReport)).id)
+    assert report.status == "failed" and "ran out of room" in report.error
+
+
+def test_slow_model_is_not_called_unreachable(ollama, monkeypatch):
+    messages = [{"role": "user", "content": "## Task"}]
+    monkeypatch.setattr(ai, "REPORT_TIMEOUT", 0)
+    with pytest.raises(ai.AiError, match="did not finish within"):
+        ai.chat(ollama, "qwen3:8b", messages, ai_data.EXPENSE_SCHEMA)
+    monkeypatch.setattr(ai, "CHAT_TIMEOUT", 0.1)
+    fake_ollama.State.delay = 0.5
+    with pytest.raises(ai.AiError, match="is running but did not start answering"):
+        ai.chat(ollama, "qwen3:8b", messages, ai_data.EXPENSE_SCHEMA)
 
 
 def test_report_needs_a_model(client, db):
